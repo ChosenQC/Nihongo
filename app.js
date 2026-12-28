@@ -63,6 +63,7 @@ function validate(raw) {
 let state=empty(), persist=true, toastId;
 try { const raw=localStorage.getItem(key); if(raw) state=validate(raw); }
 catch { persist=false; }
+NihongoSync.boot();
 function notice(message){
   clearTimeout(toastId);
   $('#notice').textContent=message;
@@ -70,7 +71,7 @@ function notice(message){
   toastId=setTimeout(()=>$('#notice').classList.remove('visible'),4100);
 }
 function save(){
-  try { if(persist) localStorage.setItem(key,JSON.stringify(state)); }
+  try { if(persist&&NihongoSync.storeEdit()) localStorage.setItem(key,JSON.stringify(state)); }
   catch { persist=false; }
   if(!persist) notice('浏览器无法保存进度，请在设置中导出备份。');
 }
@@ -100,6 +101,7 @@ function streak(){
   return n;
 }
 const shapes={
+  cloud:'M7 19h10a5 5 0 0 0 1-9.9A7 7 0 0 0 4.4 10 4.7 4.7 0 0 0 7 19Z',
   today:'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M8 2v4m8-4v4m-7 9 2 2 4-4',
   map:'M3 4q5-2 9 1 4-3 9-1v15q-5-2-9 1-4-3-9-1ZM12 5v15',
   library:'M4 4v16M8 4v16M12 6v14M15 4l5 16M3 7h6m6 0 5-1',
@@ -143,7 +145,7 @@ let view='home',filter='all',query='',kanaTab=0,session=null;
 const modal=$('dialog');
 function chromeBar(){
   $('nav').innerHTML=navs.map(([k,i,s])=>btn('go',k,icon(i,18)+s,(view===k||view==='study'&&k==='home')?'active':'')).join('');
-  $('#tools').innerHTML=`<span class="streak" title="连续学习天数">${icon('flame',20)}${streak()} 天</span>`+btn('settings','',icon('settings',21),'gear','设置');
+  $('#tools').innerHTML=`<span class="streak" title="连续学习天数">${icon('flame',20)}${streak()} 天</span>`+NihongoSync.badge()+btn('settings','',icon('settings',21),'gear','设置');
 }
 function show(v=view){
   window.speechSynthesis?.cancel();
@@ -418,7 +420,8 @@ function advance(){
   if(s.pos===s.items.length && s.step>=0){
     const i=s.day.index;
     state.done[i]=(state.done[i]||0)|(1<<s.step);
-    if(s.step===4)state.scores[i]=Math.round(100*s.score/s.items.length);
+    if(s.step===4)state.scores[i]=Math.max(state.scores[i]||0,Math.round(100*s.score/s.items.length));
+    state.selected=i;
     state.last=dateKey();
   }
   touch();
@@ -438,11 +441,12 @@ function openWord(w){
   popup('单词详情',`<div class="wordinfo">${wordFace(w)}${btn('day',w.day.index,'前往「'+w.day.title+'」'+icon('right',16),'secondary')}</div>`);
 }
 function settings(){
-  popup('学习设置',`<h3>日语朗读</h3><div class="cap">
+  popup('学习设置',`<button data-act="cloud-panel" class="syncRoute">${icon('cloud',22)}跨设备同步<small id="syncStatus">${NihongoSync.statusText()}</small>${icon('right',16)}</button>
+    <h3>日语朗读</h3><div class="cap">
     <div class="pills">${['慢速','适中','原速'].map((s,i)=>btn('speed',i,s,state.rate===[.65,.85,1][i]?'on':'')).join('')}</div>
     ${btn('speak','はじめまして。',icon('speaker',18)+'试听','textbtn')}</div>
     <p>使用设备的日语语音。若无法播放，请检查系统语音设置。</p>
-    <h3>学习进度</h3><p>进度保存在当前浏览器。换设备或清除浏览数据前，请先导出备份。导入会替换本机进度。</p>
+    <h3>进度备份</h3><p>${NihongoSync.connected()?'导入会合并并同步进度。备份文件不包含同步链接。':'导入会替换本机进度，建议先导出备份。'}</p>
     <div class="actions">${btn('export','','导出进度','secondary')}${btn('import','','导入进度','secondary')}</div>
     <input type="file" accept=".json,application/json" hidden id="file"><p id="import-status" role="status"></p>`);
 }
@@ -458,8 +462,9 @@ document.addEventListener('change',async e=>{
     const file=e.target.files[0];
     if(file.size>2e6) throw Error();
     const incoming=validate(await file.text());
-    if(!confirm('导入后将替换本机进度。确认导入已完成 '+days.filter(d=>incoming.done[d.index]===31).length+' 天的备份？'))return;
-    state=incoming; persist=true; save(); modal.close(); show('home');
+    const effect=NihongoSync.connected()?'将与当前进度合并并同步。':'将替换本机进度。';
+    if(!confirm(effect+'确认导入已完成 '+days.filter(d=>incoming.done[d.index]===31).length+' 天的备份？'))return;
+    state=NihongoSync.importProgress(incoming); persist=true; save(); modal.close(); show('home');
     if(persist)notice('进度已导入');
   }catch{ if($('#import-status'))$('#import-status').textContent='无法识别，请使用本站导出的 JSON 进度文件。'; }
   finally{e.target.value='';}
@@ -475,6 +480,7 @@ document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');
   if(!b)return;
   const {act,id}=b.dataset,n=Number(id),s=session,item=s?.items[s.pos];
+  if(act.startsWith('cloud-'))return NihongoSync.action(act);
   switch(act){
     case 'settings':return settings();
     case 'close':return modal.close();
@@ -506,6 +512,7 @@ document.addEventListener('click',e=>{
     case 'continue':
       if(s.step<0)return show('vocab');
       if(complete(s.day))return show('home');
+      state.selected=s.day.index;save();
       return nextTask();
     case 'repeat':return begin(s.step);
     case 'answer':
@@ -527,7 +534,7 @@ document.addEventListener('click',e=>{
   $('.activity').innerHTML=itemFace(item);
 });
 show();
-if(window.location?.search){
+if(!NihongoSync.start()&&window.location?.search){
   const term=new URLSearchParams(window.location.search).get('word');
   const match=words.find(w=>w.jp===term);
   if(match){
