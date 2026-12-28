@@ -29,6 +29,7 @@ for (const chunk of material.split('#').slice(1)) {
     week.days.push(day);
   }
 }
+annotate(weeks,words);
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2,'0');
 const shuffle = a => {
@@ -172,7 +173,7 @@ function home(){
   const title=d.type==='lesson'?d.title:d.week.title+' · '+d.title;
   const action=complete(d)?(firstOpen()?'学习下一课':'再次练习'):done?'继续学习':'开始学习';
   const weekday=(new Date().getDay()+6)%7;
-  const quote=d.week.lines[d.index%7%4];
+  const quote=d.week.lines[d.index<2?1-d.index:d.index%7%4];
   return `<section class="hero">
     <div class="eyebrow"><i></i>DAY ${pad(d.index+1)}<em></em>第 ${d.week.index+1} 周</div>
     <h1 class="${title.length>7?'smaller':title.length>5?'medium':''}">${title}</h1>
@@ -201,7 +202,7 @@ function home(){
         }).join('')}</div>
       </section>
       <section class="panel quote"><div class="cap"><h2>每日一句</h2>${speaker(quote.jp)}</div>
-        <p lang="ja">${quote.jp}</p><small>${quote.zh}</small></section>
+        <p lang="ja">${quote.jp}</p><small>${quote.zh}</small>${sensePanel(quote)}</section>
     </aside>
   </div>`;
 }
@@ -218,11 +219,11 @@ function plan(){
       <span class="topic">${d.pattern||d.week.scene}</span><span class="wcount">${complete(d)?icon('check'):d.index===state.selected?'当前':count(d)?count(d)+' / 5':''}</span>${icon('right',16)}`,d.index===state.selected?'selected':'')).join('')}
     </details>`).join('')}</div>`;
 }
-const filters={all:'全部',learned:'已学',saved:'收藏',due:'待复习',errors:'错词'};
+const filters={all:'全部',explained:'有拆解',learned:'已学',saved:'收藏',due:'待复习',errors:'错词'};
 function selectedWords(){
   const q=query.trim().toLowerCase();
   return words.filter(w=>(!q||[w.jp,w.zh,w.kana].some(x=>x.toLowerCase().includes(q)))&&
-    ({all:true,learned:!!state.memory[w.id],saved:state.stars[w.id],due:due(w),errors:state.memory[w.id]?.error})[filter]);
+    ({all:true,explained:!!w.sense,learned:!!state.memory[w.id],saved:state.stars[w.id],due:due(w),errors:state.memory[w.id]?.error})[filter]);
 }
 function vocabList(){
   const list=selectedWords();
@@ -230,7 +231,7 @@ function vocabList(){
     <div class="dict">${list.map(w=>`<article class="panel word">${btn('word',w.id,`<b lang="ja">${w.jp}</b><small lang="ja">${w.kana===w.jp?'':w.kana}</small><span>${w.zh}</span>`,'wordlink')}${speaker(w.kana)}${star(w)}</article>`).join('')||'<p>暂无匹配的单词</p>'}</div>`;
 }
 function vocab(){
-  return heading('VOCABULARY','单词本','点开单词，查看读音、假名拆解和所在课程。')+
+  return heading('VOCABULARY','单词本','选择「有拆解」，看看每一部分在表达什么。')+
     `<div class="filters"><div class="pills">${Object.entries(filters).map(([k,v])=>btn('filter',k,v,filter===k?'on':'')).join('')}</div>
       <label class="search">${icon('search',18)}<input type="search" placeholder="搜索日语、假名或中文" aria-label="搜索单词" value="${esc(query)}"></label></div><div id="results">${vocabList()}</div>`;
 }
@@ -287,7 +288,7 @@ function testWord(w,reverse=false,pool=w.day.week.words){
     choices:options(w[a],pool.map(x=>x[a])),word:w,reverse,detail:w.kana+' · '+w.zh};
 }
 function testLine(l,pool){
-  return {kind:'quiz',prompt:'这句话是什么意思？',question:l.jp,answer:l.zh,
+  return {kind:'quiz',prompt:'这句话是什么意思？',question:l.jp,answer:l.zh,line:l,
     choices:options(l.zh,pool.map(x=>x.zh)),detail:l.reading+(l.note?' · '+l.note:'')};
 }
 function reviewSet(d,n=8){
@@ -337,15 +338,26 @@ function begin(step){
   session={step,day,items,pos:0,answered:-1,reveal:false,score:0,missed:[],order:[],checked:false};
   show('study');
 }
+function sensePanel(source,open=false){
+  const entry=source?.sense;
+  if(!entry)return '';
+  const {parts,note}=entry;
+  const label=parts.length===1?'用法说明':source.kana?'词义拆解':'句子拆解';
+  const row=({jp,kana,gloss})=>`<div class="sense-row"><dt lang="ja">${esc(jp)}${kana?'<small>'+esc(kana)+'</small>':''}</dt><dd>${esc(gloss)}</dd></div>`;
+  return `<details class="sense" ${open?'open':''}><summary>${icon('map',17)}${label}${icon('down',16)}</summary>
+    <dl>${parts.map(row).join('')}</dl>
+    ${note?`<div class="usage">${esc(note)}</div>`:''}
+  </details>`;
+}
 function wordFace(w){
   return `<div class="wordtop"><small>DAY ${pad(w.day.index+1)}</small>${star(w)}</div>
     <div class="bigjp" lang="ja">${w.jp} ${speaker(w.kana,24)}</div>
     <p class="reading" lang="ja">${w.kana===w.jp?'':w.kana}</p>
-    <p class="definition">${w.zh}</p>${breakdown(w)}`;
+    <p class="definition">${w.zh}</p>${sensePanel(w,true)}${breakdown(w)}`;
 }
 function lineFace(l){
   return `<div class="line" lang="ja">${l.jp} ${speaker(l.sound||l.jp,22)}</div>
-    ${l.reading||l.kana&&l.kana!==l.jp?'<p class="reading" lang="ja">'+(l.reading||l.kana)+'</p>':''}<p class="translation">${l.zh}</p>`;
+    ${l.reading||l.kana&&l.kana!==l.jp?'<p class="reading" lang="ja">'+(l.reading||l.kana)+'</p>':''}<p class="translation">${l.zh}</p>${sensePanel(l)}`;
 }
 function nextBtn(text){
   return btn('next','',(text||(session.pos===session.items.length-1?'完成练习':'下一题'))+icon('right',16),'primary');
@@ -356,7 +368,7 @@ function quizFace(item){
   return `<p class="hint">${item.prompt}</p>
     <div class="bigjp quiztext" lang="${item.reverse?'zh':'ja'}">${item.question} ${item.reverse?'':speaker(item.word?.kana||item.question,23)}</div>
     <div class="choices">${item.choices.map((v,i)=>`<button data-act="answer" data-id="${i}" class="option ${locked?v===item.answer?'yes':i===a?'no':'':''}" ${locked?'disabled':''}><small>${'ABCD'[i]}</small>${v}${locked&&v===item.answer?icon('check',17):''}</button>`).join('')}</div>
-    ${locked?`<div class="feedback"><b>${correct?'回答正确':'正确答案为「'+item.answer+'」'}</b>${item.reverse?speaker(item.word.kana):''}<p>${item.detail}</p></div>${nextBtn()}`:''}`;
+    ${locked?`<div class="feedback"><b>${correct?'回答正确':'正确答案为「'+item.answer+'」'}</b>${item.reverse?speaker(item.word.kana):''}<p>${item.detail}</p>${sensePanel(item.word||item.line)}</div>${nextBtn()}`:''}`;
 }
 function puzzleFace(item){
   const {order,checked}=session;
@@ -377,7 +389,7 @@ function itemFace(item){
     case 'grammar':return `<p class="hint">${day.type==='review'?'本周句型':'今日句型'}</p><h2 class="pattern">${l.pattern}</h2>${lineFace(l)}<div class="note">${l.note}</div>${nextBtn('试着拼句')}`;
     case 'dialogue':return `<p class="hint">${day.week.scene}</p><b class="role">${i%2?'B':'A'}</b>${lineFace(l)}<p class="hint">读一遍，再模仿语气说一遍。</p>${nextBtn(i===3?'完成对话':'下一句')}`;
     case 'role':return `<p class="hint">${day.week.scene}</p>${i?`<div class="note">${i%2?'A':'B'}　${day.week.lines[i-1].jp} ${speaker(day.week.lines[i-1].jp)}</div>`:''}
-      <p class="hint">你是 ${i%2?'B':'A'}，试着用日语说</p><h2>${l.zh}</h2>${reveal?`<div class="line" lang="ja">${l.jp} ${speaker(l.jp)}</div><p class="reading" lang="ja">${l.reading}</p>`+nextBtn():btn('reveal','','查看参考说法','primary')}`;
+      <p class="hint">你是 ${i%2?'B':'A'}，试着用日语说</p><h2>${l.zh}</h2>${reveal?`<div class="line" lang="ja">${l.jp} ${speaker(l.jp)}</div><p class="reading" lang="ja">${l.reading}</p>${sensePanel(l)}`+nextBtn():btn('reveal','','查看参考说法','primary')}`;
     case 'listen':return `<p class="hint">先听两遍，再大声跟读</p>
       ${btn('speak',l.sound||l.jp,icon('speaker',38),'audio','播放读音')}
       ${reveal?lineFace(l)+nextBtn('已跟读'):btn('reveal','','查看原文','secondary')}`;
@@ -420,6 +432,10 @@ function nextTask(){
 function popup(title,content){
   modal.innerHTML=`<div class="cap"><h2 id="modal-title">${title}</h2>${btn('close','',icon('close'),'gear','关闭')}</div>`+content;
   if(!modal.open)modal.showModal();
+  modal.scrollTop=0;
+}
+function openWord(w){
+  popup('单词详情',`<div class="wordinfo">${wordFace(w)}${btn('day',w.day.index,'前往「'+w.day.title+'」'+icon('right',16),'secondary')}</div>`);
 }
 function settings(){
   popup('学习设置',`<h3>日语朗读</h3><div class="cap">
@@ -475,7 +491,7 @@ document.addEventListener('click',e=>{
       document.querySelectorAll('[data-act="star"][data-id="'+n+'"]').forEach(el=>el.outerHTML=star(words[n]));
       if(view==='vocab'&&filter==='saved')$('#results').innerHTML=vocabList();
       return;
-    case 'word':return popup('单词详情',`<div class="wordinfo">${wordFace(words[n])}${btn('day',words[n].day.index,'前往「'+words[n].day.title+'」'+icon('right',16),'secondary')}</div>`);
+    case 'word':return openWord(words[n]);
     case 'day':
       if(modal.open)modal.close();
       state.selected=n;state.last=dateKey();save();return show('home');
@@ -511,4 +527,16 @@ document.addEventListener('click',e=>{
   $('.activity').innerHTML=itemFace(item);
 });
 show();
+if(window.location?.search){
+  const term=new URLSearchParams(window.location.search).get('word');
+  const match=words.find(w=>w.jp===term);
+  if(match){
+    openWord(match);
+    modal.addEventListener('close',()=>{
+      const url=new URL(window.location.href);
+      url.searchParams.delete('word');
+      if(url.protocol!=='file:')history.replaceState(null,'',url);
+    },{once:true});
+  }
+}
 if(!persist)notice('未能读取本地进度，请检查浏览器设置。');
