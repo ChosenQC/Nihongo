@@ -56,6 +56,8 @@ main{padding:30px 0 52px;outline:none}
 .hero-jp .speaker{margin-left:3px;vertical-align:-3px;height:30px;color:inherit}
 .hero-cta{gap:22px;margin-top:30px}
 .hero-cta span{font-size:14px;gap:6px;color:#4c595f}
+.nextLesson{min-height:42px;gap:3px;font-size:14px;font-weight:600;color:#743d2c}
+.nextLesson:hover{color:var(--red)}
 .primary,.secondary{padding:0 25px;min-height:47px;border-radius:99px;font-weight:600;letter-spacing:.02em;line-height:1.4;font-size:15px}
 .primary{color:white;background:var(--red);box-shadow:0 3px 6px #a1381e12}
 .hero .primary{font-size:16px;min-height:49px;min-width:155px}
@@ -92,7 +94,8 @@ aside{display:grid;gap:20px}
 .numbers strong{color:var(--ink);font:600 36px/1.35 Georgia,serif;margin-right:4px}
 .meter{height:7px;background:#eeeee9;border-radius:4px;overflow:hidden}
 .meter i{height:100%;display:block;background:var(--red);border-radius:inherit}
-.calendar{display:flex;justify-content:space-between;margin-top:22px}
+.attendance{font-size:13px;font-weight:600;margin-top:16px}
+.calendar{display:flex;justify-content:space-between;margin-top:6px}
 .calendar>div{text-align:center}
 .calendar small{font-size:13px}
 .calendar span{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;font-size:14px;font-weight:500;background:#f6f6f2;margin-top:8px}

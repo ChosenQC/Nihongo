@@ -1,11 +1,11 @@
 'use strict';
 // Only this site's public course files go into Cache Storage. No POST,
 // link fragment, progress, or search parameter is used as a cache key.
-const version='nihongo-static-3';
+const version='nihongo-static-4';
 const base=self.registration.scope;
 const home=new URL('./index.html',base).href;
-const files=['index.html','sun.svg','style.css?v=3','course.js','meanings.js?v=2',
-  'sync.js?v=3','app.js?v=3','coast.jpg','neko.jpg'].map(path=>new URL(path,base).href);
+const files=['index.html','sun.svg','style.css?v=4','course.js','meanings.js?v=2',
+  'sync.js?v=4','app.js?v=4','coast.jpg','neko.jpg'].map(path=>new URL(path,base).href);
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   await cache.addAll(files.map(path=>new Request(path,{cache:'reload'})));

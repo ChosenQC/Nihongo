@@ -70,22 +70,42 @@ function notice(message){
   $('#notice').classList.add('visible');
   toastId=setTimeout(()=>$('#notice').classList.remove('visible'),4100);
 }
-function save(){
-  try { if(persist&&NihongoSync.storeEdit()) localStorage.setItem(key,JSON.stringify(state)); }
+function save(replace=false){
+  try { if(persist&&NihongoSync.storeEdit(replace)) localStorage.setItem(key,JSON.stringify(state)); }
   catch { persist=false; }
   if(!persist) notice('浏览器无法保存进度，请在设置中导出备份。');
 }
 function touch() {state.history[dateKey()]=true; save();}
 const count = d => [1,2,4,8,16].filter(n=>state.done[d.index]&n).length;
 const complete = d => state.done[d.index]===31;
-const firstOpen = () => days.find(d=>!complete(d));
-function rollover(){
-  if(state.last!==dateKey() && complete(days[state.selected]) && firstOpen()){
-    state.selected=firstOpen().index;
-    save();
+// Attendance and lesson progress are independent. Never send someone back
+// to an older unfinished exercise just because they studied ahead.
+function resumeIndex(p=state){
+  let i=p.selected;
+  for(const d of days){
+    if(p.done[d.index]||d.index in p.scores)i=Math.max(i,d.index);
   }
+  return p.done[i]===31&&days[i+1]?i+1:i;
 }
-rollover();
+// A manual review or the just-finished lesson stays visible this visit.
+// Opening the page alone must never write a new cursor to the cloud.
+let preview=null,homeDate=dateKey();
+const currentIndex=()=>preview??resumeIndex();
+function rollover(){
+  if(homeDate===dateKey())return false;
+  homeDate=dateKey();
+  preview=null;
+  return true;
+}
+function selectLesson(i){
+  if(!days[i])return;
+  homeDate=dateKey();
+  preview=i;
+  state.selected=i;
+  state.last=homeDate;
+  save();
+  show('home');
+}
 const due = w => state.memory[w.id]?.due<=dateKey();
 function mark(word,correct){
   const old=state.memory[word.id];
@@ -170,21 +190,24 @@ function tasks(day){
   ];
 }
 function home(){
-  const d=days[state.selected],done=count(d),total=days.filter(complete).length;
+  const d=days[currentIndex()],done=count(d),total=days.reduce((sum,day)=>sum+count(day),0);
+  const next=days[d.index+1];
   const phrase=d.index===0?'はじめまして。':d.jp;
   const title=d.type==='lesson'?d.title:d.week.title+' · '+d.title;
-  const action=complete(d)?(firstOpen()?'学习下一课':'再次练习'):done?'继续学习':'开始学习';
+  const action=complete(d)?(next?'学习下一课':'再次练习'):done?'继续学习':'开始学习';
   const weekday=(new Date().getDay()+6)%7;
   const quote=d.week.lines[d.index<2?1-d.index:d.index%7%4];
   return `<section class="hero">
     <div class="eyebrow"><i></i>DAY ${pad(d.index+1)}<em></em>第 ${d.week.index+1} 周</div>
     <h1 class="${title.length>7?'smaller':title.length>5?'medium':''}">${title}</h1>
     <div class="hero-jp" lang="ja">${phrase}${speaker(phrase,21)}</div>
-    <div class="hero-cta">${btn('start','',icon('play',15)+action,'primary')}<span>${icon('clock',17)}30 分钟</span></div>
+    <div class="hero-cta">${btn('start','',icon('play',15)+action,'primary')}
+      ${next&&!complete(d)?btn('day',next.index,'下一课'+icon('right',16),'nextLesson'):''}
+      <span>${icon('clock',17)}30 分钟</span></div>
   </section>
   <div class="dashboard">
     <section class="panel taskpanel">
-      <div class="cap"><h2>今日任务</h2><span class="sub"><strong>${done}</strong> / 5 已完成</span></div>
+      <div class="cap"><h2>本课任务</h2><span class="sub"><strong>${done}</strong> / 5 已完成</span></div>
       ${tasks(d).map(([name,det],i)=>{
         const finished=state.done[d.index]&(1<<i);
         return btn('task',i,`<span class="tile t${i}">${icon(taskIcons[i],22)}</span>
@@ -195,12 +218,13 @@ function home(){
     <aside>
       <section class="panel progress">
         <img src="neko.jpg" alt="" class="neko">
-        <h2>学习进度</h2>
-        <div class="numbers"><strong>${total}</strong> / 182 天</div>
-        ${meter(total,182)}
+        <h2>练习进度</h2>
+        <div class="numbers"><strong>${total}</strong> / ${days.length*5} 项</div>
+        ${meter(total,days.length*5)}
+        <div class="attendance">本周打卡</div>
         <div class="calendar">${[...'一二三四五六日'].map((s,i)=>{
           const key=dateKey(i-weekday),active=state.history[key];
-          return `<div class="${i===weekday?'now':''}" title="${key}${active?' 已学习':''}"><small>${s}</small><span class="${active?'visited':''}">${active?icon('check',16):Number(key.slice(-2))}</span></div>`;
+          return `<div class="${i===weekday?'now':''}" title="${key}${active?' 已打卡':''}"><small>${s}</small><span class="${active?'visited':''}">${active?icon('check',16):Number(key.slice(-2))}</span></div>`;
         }).join('')}</div>
       </section>
       <section class="panel quote"><div class="cap"><h2>每日一句</h2>${speaker(quote.jp)}</div>
@@ -212,13 +236,13 @@ function heading(label,title,detail){
   return `<div class="heading"><div class="eyebrow"><i></i>${label}</div><h1>${title}</h1><p>${detail}</p></div>`;
 }
 function plan(){
-  const cur=days[state.selected].week.index;
-  return heading('COURSE','课程目录','26 周 · 182 天 · 每天 30 分钟')+
+  const index=currentIndex(),cur=days[index].week.index;
+  return heading('COURSE','课程目录',`已完成 ${days.filter(complete).length} / ${days.length} 课 · 每课 30 分钟`)+
   `<div class="plan">${weeks.map(w=>`<details class="panel" ${cur===w.index?'open':''}>
     <summary><span class="wn">第 ${pad(w.index+1)} 周</span><b>${w.title}</b>
       <span class="topic">${w.scene}</span><span class="wcount">${w.days.filter(complete).length} / 7</span>${icon('down',18)}</summary>
     ${w.days.map(d=>btn('day',d.index,`<small>DAY ${pad(d.index+1)}</small><b>${d.title}</b>
-      <span class="topic">${d.pattern||d.week.scene}</span><span class="wcount">${complete(d)?icon('check'):d.index===state.selected?'当前':count(d)?count(d)+' / 5':''}</span>${icon('right',16)}`,d.index===state.selected?'selected':'')).join('')}
+      <span class="topic">${d.pattern||d.week.scene}</span><span class="wcount">${complete(d)?icon('check'):count(d)?count(d)+' / 5':d.index===index?'当前':''}</span>${icon('right',16)}`,d.index===index?'selected':'')).join('')}
     </details>`).join('')}</div>`;
 }
 const filters={all:'全部',explained:'有拆解',learned:'已学',saved:'收藏',due:'待复习',errors:'错词'};
@@ -332,11 +356,18 @@ function activities(day,step){
   if(review)return shuffle([...lessons.flatMap(l=>shuffle(l.words).slice(0,2).map((w,i)=>testWord(w,!!i))),...lessons.map(l=>testLine(l,lessons))]);
   return shuffle([...shuffle(day.words).slice(0,5).map((w,i)=>testWord(w,!!(i%2),day.words)),testLine(day,lessons)]);
 }
-function begin(step){
-  const day=days[state.selected];
+function begin(step,day=days[currentIndex()]){
   const drill=step===-1;
   const items=drill?shuffle(selectedWords()).slice(0,10).map(w=>testWord(w)):activities(day,step);
   if(!items.length)return;
+  if(!drill){
+    preview=day.index;
+    if(state.selected!==day.index||state.last!==dateKey()){
+      state.selected=day.index;
+      state.last=dateKey();
+      save();
+    }
+  }
   session={step,day,items,pos:0,answered:-1,reveal:false,score:0,missed:[],order:[],checked:false};
   show('study');
 }
@@ -402,7 +433,7 @@ function study(){
   const drill=step===-1,finished=pos===items.length;
   const title=drill?'单词抽查':tasks(day)[step][0];
   const result=items[0].kind==='quiz'?`<p>回答正确　${score} / ${items.length}</p>`:'';
-  const action=drill?'返回单词本':complete(day)?'查看今日进度':'继续下一项';
+  const action=drill?'返回单词本':complete(day)?'查看本课进度':'继续下一项';
   return `<div class="study">
     <div class="cap">${btn('exit','',icon('back',19)+(drill?'单词本':'今日学习'),'textbtn')}
     <span>${drill?'':('DAY '+pad(day.index+1)+'　/　')}${title}</span><small>${Math.min(pos+1,items.length)} / ${items.length}</small></div>
@@ -414,22 +445,25 @@ function study(){
     </section>
   </div>`;
 }
+function finishTask(s){
+  if(s.step<0||s.saved)return;
+  s.saved=true;
+  const i=s.day.index;
+  state.done[i]=(state.done[i]||0)|(1<<s.step);
+  if(s.step===4)state.scores[i]=Math.max(state.scores[i]||0,Math.round(100*s.score/s.items.length));
+  preview=state.selected=i;
+  homeDate=state.last=dateKey();
+}
 function advance(){
   const s=session;
   s.pos++; s.reveal=false; s.answered=-1; s.checked=false; s.order=[];
-  if(s.pos===s.items.length && s.step>=0){
-    const i=s.day.index;
-    state.done[i]=(state.done[i]||0)|(1<<s.step);
-    if(s.step===4)state.scores[i]=Math.max(state.scores[i]||0,Math.round(100*s.score/s.items.length));
-    state.selected=i;
-    state.last=dateKey();
-  }
+  if(s.pos===s.items.length)finishTask(s);
   touch();
   show();
 }
-function nextTask(){
-  const done=state.done[state.selected]||0;
-  begin([0,1,2,3,4].find(i=>!(done&(1<<i)))??0);
+function nextTask(day=days[currentIndex()]){
+  const done=state.done[day.index]||0;
+  begin([0,1,2,3,4].find(i=>!(done&(1<<i)))??0,day);
 }
 // Preferences and events
 function popup(title,content){
@@ -440,7 +474,14 @@ function popup(title,content){
 function openWord(w){
   popup('单词详情',`<div class="wordinfo">${wordFace(w)}${btn('day',w.day.index,'前往「'+w.day.title+'」'+icon('right',16),'secondary')}</div>`);
 }
+function previousBackup(){
+  try{
+    const raw=localStorage.getItem('nihongo.before-sync.v1');
+    return raw?validate(raw):null;
+  }catch{return null;}
+}
 function settings(){
+  const backup=previousBackup();
   popup('学习设置',`<button data-act="cloud-panel" class="syncRoute">${icon('cloud',22)}跨设备同步<small id="syncStatus">${NihongoSync.statusText()}</small>${icon('right',16)}</button>
     <h3>日语朗读</h3><div class="cap">
     <div class="pills">${['慢速','适中','原速'].map((s,i)=>btn('speed',i,s,state.rate===[.65,.85,1][i]?'on':'')).join('')}</div>
@@ -448,12 +489,15 @@ function settings(){
     <p>使用设备的日语语音。若无法播放，请检查系统语音设置。</p>
     <h3>进度备份</h3><p>${NihongoSync.connected()?'导入会合并并同步进度。备份文件不包含同步链接。':'导入会替换本机进度，建议先导出备份。'}</p>
     <div class="actions">${btn('export','','导出进度','secondary')}${btn('import','','导入进度','secondary')}</div>
-    <input type="file" accept=".json,application/json" hidden id="file"><p id="import-status" role="status"></p>`);
+    <input type="file" accept=".json,application/json" hidden id="file"><p id="import-status" role="status"></p>
+    ${backup?`<h3>连接前的本机备份</h3><p>已完成 ${days.filter(d=>backup.done[d.index]===31).length} 课 · 已学 ${Object.keys(backup.memory).length} 词</p>
+      ${btn('export-backup','','导出连接前的备份','textbtn')}`:''}`);
 }
-function exportFile(){
+function exportFile(progress=state){
+  if(!progress)return notice('未找到备份');
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));
-  a.download='Nihongo-'+dateKey()+'.json';
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(progress)],{type:'application/json'}));
+  a.download=(progress===state?'Nihongo-':'Nihongo-before-sync-')+dateKey()+'.json';
   a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
 document.addEventListener('change',async e=>{
@@ -464,7 +508,7 @@ document.addEventListener('change',async e=>{
     const incoming=validate(await file.text());
     const effect=NihongoSync.connected()?'将与当前进度合并并同步。':'将替换本机进度。';
     if(!confirm(effect+'确认导入已完成 '+days.filter(d=>incoming.done[d.index]===31).length+' 天的备份？'))return;
-    state=NihongoSync.importProgress(incoming); persist=true; save(); modal.close(); show('home');
+    state=NihongoSync.importProgress(incoming); preview=null; persist=true; save(true); modal.close(); show('home');
     if(persist)notice('进度已导入');
   }catch{ if($('#import-status'))$('#import-status').textContent='无法识别，请使用本站导出的 JSON 进度文件。'; }
   finally{e.target.value='';}
@@ -486,6 +530,7 @@ document.addEventListener('click',e=>{
     case 'close':return modal.close();
     case 'speed':state.rate=[.65,.85,1][n];save();return settings();
     case 'export':return exportFile();
+    case 'export-backup':return exportFile(previousBackup());
     case 'import':return $('#file').click();
     case 'speak':return speak(id);
     case 'go':if(id==='home')rollover();return show(id);
@@ -500,26 +545,27 @@ document.addEventListener('click',e=>{
     case 'word':return openWord(words[n]);
     case 'day':
       if(modal.open)modal.close();
-      state.selected=n;state.last=dateKey();save();return show('home');
+      return selectLesson(n);
     case 'drill':return begin(-1);
-    case 'start':
-      if(complete(days[state.selected])&&firstOpen()){
-        state.selected=firstOpen().index;save();return show('home');
-      }
-      return nextTask();
+    case 'start':{
+      const d=days[currentIndex()];
+      if(complete(d)&&days[d.index+1])return selectLesson(d.index+1);
+      return nextTask(d);
+    }
     case 'task':return begin(n);
     case 'exit':return show(s.step<0?'vocab':'home');
     case 'continue':
       if(s.step<0)return show('vocab');
       if(complete(s.day))return show('home');
-      state.selected=s.day.index;save();
-      return nextTask();
-    case 'repeat':return begin(s.step);
+      return nextTask(s.day);
+    case 'repeat':return begin(s.step,s.day);
     case 'answer':
       if(s.answered>=0)return;
       s.answered=n;
       const correct=item.choices[n]===item.answer;
       if(correct)s.score++;else s.missed.push(item);
+      // The final answer counts even if the learner closes the feedback screen.
+      if(s.pos===s.items.length-1)finishTask(s);
       if(item.word)mark(item.word,correct);else touch();
       break;
     case 'rate':mark(item.word,!!n);return advance();

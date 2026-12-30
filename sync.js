@@ -246,7 +246,19 @@ const NihongoSync=(()=>{
     connection.synced=Math.max(connection.synced,c.synced);
     connection.dirty||=c.dirty;
   }
-  function storeEdit(){
+  // A sleeping local tab may not have received its storage event yet.
+  // Apply only its changes since the last read on top of the saved copy.
+  function reconcileLocal(){
+    const raw=localStorage.getItem(key);
+    if(!raw||raw===JSON.stringify(previous))return;
+    const saved=validate(raw);
+    const edits=clock();
+    record(previous,state,edits,2);
+    merge(saved,initial(saved),{p:state,m:edits});
+    if(previous.rate!==state.rate)saved.rate=state.rate;
+    state=saved;
+  }
+  function storeEdit(replace=false){
     if(!previous)return true;
     if(readOnly)return false;
     const disk=decode(localStorage.getItem(connectionKey));
@@ -260,7 +272,7 @@ const NihongoSync=(()=>{
         status(navigator.onLine===false?'offline':'pending');
         schedule(1800);
       }
-    }
+    }else if(!replace)reconcileLocal();
     previous=clone(state);
     return true;
   }
@@ -270,20 +282,33 @@ const NihongoSync=(()=>{
     previous=clone(state);
   }
   function onStorage(e){
-    if(e.key!==connectionKey&&e.key!==null)return;
+    if(e.key!==connectionKey&&e.key!==null&&(connection||e.key!==key))return;
     try{
       const disk=decode(localStorage.getItem(connectionKey));
       if(!sameDevice(disk)){
         if(view==='study'||modal.open){blocked();return;}
         location.reload();return;
       }
-      if(!disk||readOnly)return;
+      if(readOnly)return;
+      if(!disk){
+        const raw=localStorage.getItem(key);
+        if(raw&&raw!==JSON.stringify(previous)){
+          state=validate(raw);
+          previous=clone(state);
+          if(view!=='study')preview=null;
+          refresh();
+        }
+        return;
+      }
       const before=JSON.stringify(state);
       incorporate(disk);
       connection.dirty=disk.dirty;
       previous=clone(state);
       if(!busy)status(connection.dirty?'pending':'ok');
-      if(JSON.stringify(state)!==before)refresh();
+      if(JSON.stringify(state)!==before){
+        if(view!=='study'&&resumeIndex()!==resumeIndex(JSON.parse(before)))preview=null;
+        refresh();
+      }
       if(connection.dirty)schedule(2400);
     }catch{blocked();}
   }
@@ -304,13 +329,11 @@ const NihongoSync=(()=>{
     for(const doc of remote)merge(state,c.m,doc);
     const own=remote.find(doc=>doc.id===c.id);
     if(own)c.created=true;
-    if(state.last!==dateKey()&&complete(days[state.selected])&&firstOpen()&&view!=='study'){
-      state.selected=firstOpen().index;
-      c.m.cursor=Math.max(Date.now(),c.m.cursor+1);
-      c.dirty=true;
-    }
     const sent=pack(state,c.m);
-    if(old!==JSON.stringify(state)){persistMerged();refresh();}
+    if(old!==JSON.stringify(state)){
+      if(view!=='study'&&resumeIndex()!==resumeIndex(JSON.parse(old)))preview=null;
+      persistMerged();refresh();
+    }
     if(c.dirty&&(!own||pack(own.p,own.m)!==sent)){
       const before=own?.revision??null;
       const saved=await write(c.token,c.id,sent,before);
@@ -417,6 +440,7 @@ const NihongoSync=(()=>{
     }
     try{localStorage.setItem(key,JSON.stringify(state));}catch{persist=false;}
     previous=clone(state);
+    preview=null;
     attempt=0;incoming='';
     mode=c.dirty?'pending':'ok';detail='';
     show('home');panel();
@@ -522,10 +546,15 @@ const NihongoSync=(()=>{
     window.addEventListener('online',()=>schedule(100));
     window.addEventListener('offline',()=>{if(connection)status('offline','进度保存在本机，联网后自动同步。');});
     document.addEventListener('visibilitychange',()=>{
-      if(!document.hidden){if(view==='home')rollover();schedule(250);}
+      if(!document.hidden){if(view==='home'&&rollover())refresh();schedule(250);}
       else if(connection?.dirty)sync();
     });
-    window.addEventListener('pageshow',e=>{if(e.persisted)schedule(100);});
+    window.addEventListener('pageshow',e=>{
+      if(!e.persisted)return;
+      onStorage({key:null});
+      if(view==='home'&&rollover())refresh();
+      schedule(100);
+    });
     if('serviceWorker' in navigator&&location.protocol!=='file:'){
       navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{});
     }
